@@ -1,0 +1,50 @@
+theory ExerciseBasicAuth
+begin
+
+builtins: symmetric-encryption
+
+rule SharedKeyGen:
+  [ Fr(~k) ]
+  -->
+  [ !SharedKey($A, $B, ~k) ]
+
+rule Verifier_Challenge:
+  [ !SharedKey($A, $B, ~k), Fr(~n) ]
+  --[ ChallengeSent($A, $B, ~n) ]->
+  [ Out(~n), ChallengeState($A, $B, ~k, ~n) ]
+
+rule Prover_Response:
+  [ !SharedKey($A, $B, ~k), In(~n) ]
+  --[ ResponseSent($A, $B, ~n) ]->
+  [ Out(senc(~n, ~k)) ]
+
+rule Verifier_Verify:
+  let decrypted = sdec(response, ~k) in
+  [ !SharedKey($A, $B, ~k), In(response), ChallengeState($A, $B, ~k, decrypted) ]
+  --[ Authenticated($A, $B) ]->
+  [ ]
+
+// Executability lemma: check that the protocol can be executed
+lemma Executability:
+  exists-trace
+  "Ex A B #t. Authenticated(A, B) @ #t"
+
+// Authentication lemma: if B authenticates A, then A must have sent a response
+lemma Authentication:
+  "All A B #t. Authenticated(A, B) @ #t ==> Ex n #s. ResponseSent(A, B, n) @ #s & #s < #t"
+
+// Leak rule: leak shared key to adversary and record that participant was compromised
+rule Leak:
+  [ !SharedKey($A, $B, ~k) ]
+  --[ ParticipantWasCompromised($A) ]->
+  [ Out(~k) ]
+
+// Weakened authentication: authentication holds unless the participant's key was compromised
+lemma AuthenticationWeakened:
+  "All A B #t.
+     Authenticated(A, B) @ #t
+     ==>
+     ( Ex n #s. ResponseSent(A, B, n) @ #s & #s < #t )
+     | ( Ex #s. ParticipantWasCompromised(A) @ #s & #s < #t )"
+
+end

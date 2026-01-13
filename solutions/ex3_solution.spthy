@@ -1,0 +1,159 @@
+theory ExerciseNeedhamSchroeder
+begin
+
+builtins: symmetric-encryption
+
+functions: f/1
+
+// Long-term keys: KAS(kBS) is the key shared between Alice(Bob) and Server
+rule LongTermKeyGen:
+  [ Fr(~kAS) ]
+  -->
+  [ !LongTermKey($A, $S, ~kAS) ]
+
+// Step 1: Alice initiates by sending a request to the server
+// Alice wants to communicate with Bob, so she sends: A, B, NA
+rule Alice_Init:
+  [ !LongTermKey($A, $S, ~kAS), Fr(~nA) ]
+  --[ AliceRequested($A, $B, $S, ~nA) ]->
+  [ Out(<$A, $B, ~nA>), St_AliceRequest($A, $B, $S, ~nA, ~kAS) ]
+
+// Step 2: Server receives Alice's request and generates a session key
+// Server responds with: {NA, B, KAB, {KAB, A}KBS}KAS
+rule Server_Response:
+  let ticket = senc(<~kAB, $A>, ~kBS) in
+  [ !LongTermKey($A, $S, ~kAS), !LongTermKey($B, $S, ~kBS),
+    In(<$A, $B, ~nA>), Fr(~kAB) ]
+  --[ ServerGeneratedSessionKey($A, $B, $S, ~nA, ~kAB) ]->
+  [ Out(senc(<~nA, $B, ~kAB, ticket>, ~kAS)) ]
+
+// Step 3: Alice receives server's response, extracts the ticket, and forwards it to Bob
+// Alice sends to Bob: {KAB, A}KBS
+rule Alice_Forward:
+  // decrypt server response with KAS and extract ticket
+  let encResp = senc(<~nA_from_srv, $B_from_srv, ~kAB_from_srv, ticket>, ~kAS) in
+  [ !LongTermKey($A, $S, ~kAS), In(encResp), St_AliceRequest($A, $B_from_srv, $S, ~nA_from_srv, ~kAS) ]
+  --[ AliceForwardedTicket($A, $B_from_srv, ~kAB_from_srv)
+    , AliceEstablishSession($A, $B_from_srv, ~kAB_from_srv)]->
+  [ Out(ticket), St_AliceSession($A, $B_from_srv, ~kAB_from_srv) ]
+
+// Step 4: Bob receives the ticket, extracts the session key, and challenges Alice
+// Bob sends to Alice: {NB}KAB
+rule Bob_Challenge:
+  // decrypt ticket with KBS to obtain KAB and Alice's identity
+  let ticketMsg = senc(<~kAB_from_ticket, $A_from_ticket>, ~kBS) in
+  [ !LongTermKey($B, $S, ~kBS), In(ticketMsg), Fr(~nB) ]
+  --[ BobChallenged($A_from_ticket, $B, ~kAB_from_ticket, ~nB) ]->
+  [ Out(senc(~nB, ~kAB_from_ticket)), St_BobChallenge($A_from_ticket, $B, ~kAB_from_ticket, ~nB) ]
+
+// Step 5: Alice receives Bob's challenge and responds
+// Alice sends to Bob: {NB-1}KAB
+rule Alice_Response:
+  // decrypt Bob's challenge with the session key stored earlier
+  let challengeMsg = senc(~nB_from_challenge, ~kAB_stored) in
+  [ In(challengeMsg), St_AliceSession($A, $B, ~kAB_stored) ]
+  --[ AliceResponded($A, $B, ~kAB_stored, ~nB_from_challenge) ]->
+  [ Out(senc(f(~nB_from_challenge), ~kAB_stored)) ]
+
+// Step 6: Bob receives Alice's response and verifies it
+rule Bob_Verify:
+  // decrypt Alice's response with stored session key and check nonce
+  let responseMsg = senc(f(~nB_from_response), ~kAB_stored) in
+  [ In(responseMsg), St_BobChallenge($A, $B, ~kAB_stored, ~nB_from_response) ]
+  --[ BobAuthenticatedAlice($A, $B, ~kAB_stored, ~nB_from_response)
+    , BobEstablishSession($A, $B, ~kAB_stored) ]->
+  [ ]
+
+
+rule Leak_Old_SessionKey:
+  [ Fr(~kAB_old) ]
+  --[ SessionKeyLeaked($A, $B, ~kAB_old) ]->
+  [ Out(~kAB_old), !Compromised($A, $B, ~kAB_old) ]
+
+rule Adversary_Replay_Ticket:
+  [ !LongTermKey($B, $S, ~kBS), !Compromised($A, $B, ~kAB_old) ]
+  -->
+  [ Out(senc(<~kAB_old, $A>, ~kBS)) ]
+
+rule Adversary_Response:
+  let challengeMsg = senc(~nB_from_challenge, ~kAB_old) in
+  [ In(challengeMsg), !Compromised($A, $B, ~kAB_old), Fr(~resp) ]
+  --[ AliceResponded($A, $B, ~kAB_old, ~nB_from_challenge) ]->
+  [ Out(senc(<~nB_from_challenge, ~resp>, ~kAB_old)) ]
+
+// Executability lemma: check that the protocol can be executed normally
+// This shows honest execution without adversary interference
+lemma Executability:
+  exists-trace
+  "Ex A B S nA nB kAB #t0 #t1 #t2 #t3 #t4 #t5.
+    AliceRequested(A, B, S, nA) @ #t0 &
+    ServerGeneratedSessionKey(A, B, S, nA, kAB) @ #t1 &
+    AliceForwardedTicket(A, B, kAB) @ #t2 &
+    BobChallenged(A, B, kAB, nB) @ #t3 &
+    AliceResponded(A, B, kAB, nB) @ #t4 &
+    BobAuthenticatedAlice(A, B, kAB, nB) @ #t5"
+
+lemma ExecutabilityEqSK:
+    exists-trace
+    "Ex A B kAB #t0 #t1.
+      AliceEstablishSession(A, B, kAB) @ #t0 &
+      BobEstablishSession(A, B, kAB) @ #t1"
+
+// Executability adversary active: adversary can complete protocol without legitimate Alice
+// This shows the vulnerability - Bob can authenticate without Alice's participation
+lemma ExecutabilityAdversaryActive:
+  exists-trace
+  "Ex A B nB kAB #t. 
+    BobAuthenticatedAlice(A, B, kAB, nB) @ #t & 
+    not(Ex nA S #s. AliceRequested(A, B, S, nA) @ #s)"
+
+lemma ExecutabilityAdversaryInactive:
+  exists-trace
+  "Ex A B nB kAB #t. 
+    BobAuthenticatedAlice(A, B, kAB, nB) @ #t & 
+    not(Ex #s. SessionKeyLeaked(A, B, kAB) @ #s)"
+
+
+// Authentication property: if Bob authenticates Alice, then Alice must have initiated
+// NOTE: This lemma SHOULD NOT HOLD to prove due to the replay attack vulnerability
+lemma Authentication:
+  "All A B kAB nB #t. BobAuthenticatedAlice(A, B, kAB, nB) @ #t
+    ==> Ex S nA #s. AliceRequested(A, B, S, nA) @ #s & #s < #t"
+
+// Weakened authentication: authentication holds unless session key was compromised
+// This accounts for the attack scenario
+// NOTE: Can't prove this myself in interactive mode
+lemma AuthenticationWeakened:
+  "All A B kAB nB #t. BobAuthenticatedAlice(A, B, kAB, nB) @ #t
+    ==> ((Ex S nA #s. AliceRequested(A, B, S, nA) @ #s)
+      | (Ex #s. SessionKeyLeaked(A, B, kAB) @ #s))"
+
+// Authentication ordering: authentication events happen in correct order
+lemma AuthenticationOrdering:
+  "All A B kAB nB #t. 
+    BobAuthenticatedAlice(A, B, kAB, nB) @ #t &
+    not(Ex #x. SessionKeyLeaked(A, B, kAB) @ #x)
+    ==> Ex nA S #req #srv #fwd #ch #resp.
+      AliceRequested(A, B, S, nA) @ #req &
+      ServerGeneratedSessionKey(A, B, S, nA, kAB) @ #srv &
+      AliceForwardedTicket(A, B, kAB) @ #fwd &
+      BobChallenged(A, B, kAB, nB) @ #ch &
+      AliceResponded(A, B, kAB, nB) @ #resp &
+      #req < #srv & #srv < #fwd & #fwd < #ch & #ch < #resp & #resp < #t"
+
+// Session key secrecy: the adversary cannot learn the session key
+// For honest execution (excludes adversary interference)
+// This shows that in honest protocol runs, the session key remains secret
+lemma SessionKeySecrecy:
+  "All A B kAB nB #t. 
+    BobAuthenticatedAlice(A, B, kAB, nB) @ #t &
+    not(Ex #x. SessionKeyLeaked(A, B, kAB) @ #x)
+    ==> not Ex #x. K(kAB) @ #x"
+
+// Weakened session key secrecy: secrecy holds unless key was compromised
+lemma SessionKeySecrecyWeakened:
+  "All A B kAB nB #t. BobAuthenticatedAlice(A, B, kAB, nB) @ #t
+    ==> (not Ex #x. K(kAB) @ #x)
+      | (Ex #s. SessionKeyLeaked(A, B, kAB) @ #s)"
+
+end

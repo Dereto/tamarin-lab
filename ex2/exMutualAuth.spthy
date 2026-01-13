@@ -1,0 +1,81 @@
+theory ExerciseMutualAuth
+begin
+
+builtins: symmetric-encryption
+
+rule SharedKeyGen:
+  [ Fr(~k) ]
+  -->
+  [ !SharedKey($A, $B, ~k) ]
+
+rule Alice_Init:
+  [ // Add facts here for Alice to have the shared key and generate a fresh nonce
+  ]
+  --[ // AliceInitiated($A, $B, ~nA)
+    ]->
+  [ // Add facts here to send Alice's encrypted challenge
+    // Hint: Send senc(~nA, ~k) and store state in AliceCh($A, $B, ~k, ~nA)
+  ]
+
+rule Bob_Respond:
+  // let c = senc(...) in  // Decrypt Alice's challenge
+  [ // Add facts here to receive Alice's challenge and access the shared key
+    // Generate a fresh nonce ~nB
+  ]
+  --[ // BobResponded($A, $B, ~nA, ~nB)
+    ]->
+  [ // Add facts here to send Bob's encrypted response containing both challenges
+    // Hint: Send senc(<~nA, ~nB>, ~k) and store state in BobReplyACh($A, $B, ~k, ~nA, ~nB)
+  ]
+
+rule Alice_VerifyAndRespond:
+  // let c = senc(...) in  // Decrypt Bob's response
+  [ // Add facts here to receive Bob's response, access stored state, and access the shared key
+  ]
+  --[ // AliceAuthenticatedBob($A, $B, ~nA, ~nB)
+    ]->
+  [ // Add facts here to send Alice's response to Bob's challenge
+    // Hint: Send senc(~nB, ~k)
+  ]
+
+rule Bob_Verify:
+  // let c = senc(...) in  // Decrypt Alice's response
+  [ // Add facts here to receive Alice's response, access stored state, and access the shared key
+  ]
+  --[ // BobAuthenticatedAlice($A, $B, ~nA, ~nB)
+    ]->
+  [ ]
+
+// Executability lemma: check that the protocol can be executed
+lemma Executability:
+  exists-trace
+  "Ex A B nA nB #t1 #t2. AliceAuthenticatedBob(A, B, nA, nB) @ #t1 & BobAuthenticatedAlice(A, B, nA, nB) @ #t2"
+
+// Mutual authentication: if Bob authenticates Alice, then Alice must have authenticated Bob
+// lemma MutualAuthentication:
+//   "All A B nA nB #t. BobAuthenticatedAlice(A, B, nA, nB) @ #t ==> Ex #s. AliceAuthenticatedBob(A, B, nA, nB) @ #s"
+
+// Authentication ordering: events must occur in the correct order
+// lemma AuthenticationOrdering:
+//   "All A B nA nB #t1 #t2.
+//     AliceAuthenticatedBob(A, B, nA, nB) @ #t1 & BobAuthenticatedAlice(A, B, nA, nB) @ #t2
+//     ==> Ex #i #r. AliceInitiated(A, B, nA) @ #i & BobResponded(A, B, nA, nB) @ #r
+//         & #i < #r & #r < #t1 & #t1 < #t2"
+
+// Leak rule: leak shared key to adversary and record that participant was compromised
+// rule Leak:
+//   [ !SharedKey($A, $B, ~k) ]
+//   --[ ParticipantWasCompromised($A, $B) ]->
+//   [ Out(~k) ]
+
+// Mutual authentication with compromise
+// lemma MutualAuthenticationWeakened:
+//   "All A B nA nB #t.
+//      BobAuthenticatedAlice(A, B, nA, nB) @ #t
+//      ==>
+//        ((Ex #s. AliceAuthenticatedBob(A, B, nA, nB) @ #s)
+//        |
+//        (Ex #u. ParticipantWasCompromised(A, B) @ #u))"
+
+end
+

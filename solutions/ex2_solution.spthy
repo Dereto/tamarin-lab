@@ -1,0 +1,64 @@
+theory ExerciseMutualAuth
+begin
+
+builtins: symmetric-encryption
+
+rule SharedKeyGen:
+  [ Fr(~k) ]
+  -->
+  [ !SharedKey($A, $B, ~k) ]
+
+rule Alice_Init:
+  [ !SharedKey($A, $B, ~k), Fr(~nA) ]
+  --[ AliceInitiated($A, $B, ~nA) ]->
+  [ Out(senc(~nA, ~k)), AliceCh($A, $B, ~k, ~nA) ]
+
+rule Bob_Respond:
+  let c = senc(~nA, ~k) in
+  [ In(c), !SharedKey($A, $B, ~k), Fr(~nB) ]
+  --[ BobResponded($A, $B, ~nA, ~nB) ]->
+  [ Out(senc(<~nA, ~nB>, ~k)), BobReplyACh($A, $B, ~k, ~nA, ~nB) ]
+
+rule Alice_VerifyAndRespond:
+  let c = senc(<~nA, ~nB>, ~k) in
+  [ In(c), AliceCh($A, $B, ~k, ~nA), !SharedKey($A, $B, ~k) ]
+  --[ AliceAuthenticatedBob($A, $B, ~nA, ~nB) ]->
+  [ Out(senc(~nB, ~k)) ]
+
+rule Bob_Verify:
+  let c = senc(~nB, ~k) in
+  [ In(c), BobReplyACh($A, $B, ~k, ~nA, ~nB), !SharedKey($A, $B, ~k) ]
+  --[ BobAuthenticatedAlice($A, $B, ~nA, ~nB) ]->
+  [ ]
+
+// Executability lemma: check that the protocol can be executed
+lemma Executability:
+  exists-trace
+  "Ex A B nA nB #t1 #t2. AliceAuthenticatedBob(A, B, nA, nB) @ #t1 & BobAuthenticatedAlice(A, B, nA, nB) @ #t2"
+
+// Mutual authentication: if Bob authenticates Alice, then Alice must have authenticated Bob
+lemma MutualAuthentication:
+  "All A B nA nB #t. BobAuthenticatedAlice(A, B, nA, nB) @ #t ==> Ex #s. AliceAuthenticatedBob(A, B, nA, nB) @ #s"
+
+// Authentication ordering: events must occur in the correct order
+lemma AuthenticationOrdering:
+  "All A B nA nB #t1 #t2.
+    AliceAuthenticatedBob(A, B, nA, nB) @ #t1 & BobAuthenticatedAlice(A, B, nA, nB) @ #t2
+    ==> Ex #i #r. AliceInitiated(A, B, nA) @ #i & BobResponded(A, B, nA, nB) @ #r
+        & #i < #r & #r < #t1 & #t1 < #t2"
+
+rule Leak:
+  [ !SharedKey($A, $B, ~k) ]
+  --[ ParticipantWasCompromised($A, $B) ]->
+  [ Out(~k) ]
+
+// Mutual authentication with compromise
+lemma MutualAuthenticationWeakened:
+  "All A B nA nB #t.
+     BobAuthenticatedAlice(A, B, nA, nB) @ #t
+     ==>
+       ((Ex #s. AliceAuthenticatedBob(A, B, nA, nB) @ #s)
+       |
+       (Ex #u. ParticipantWasCompromised(A, B) @ #u))"
+
+end
